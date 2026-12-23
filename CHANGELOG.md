@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 400 responses with an `{"error":{...}}` body produced a stringified Hash as the message
 - 422 responses with an `{"error":{...}}` body set `error_type` to a Hash; it is now the `code` string
 
-[0.2.1]: https://github.com/onetimesecret/lettermint-ruby/compare/v0.2.0...v0.2.1
+[0.2.1]: https://github.com/lettermint/lettermint-ruby/compare/v0.2.0...v0.2.1
 
 ## [0.2.0] - 2026-04-01
 
@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TypeError leak in webhook header parsing
 - Blank recipient validation
 
-[0.2.0]: https://github.com/onetimesecret/lettermint-ruby/compare/v0.1.0...v0.2.0
+[0.2.0]: https://github.com/lettermint/lettermint-ruby/compare/v0.1.0...v0.2.0
 
 ## [0.1.0] - 2026-02-18
 
@@ -65,4 +65,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Full RSpec test suite (86 examples)
 - RuboCop configuration
 
-[0.1.0]: https://github.com/onetimesecret/lettermint-ruby/releases/tag/v0.1.0
+[0.1.0]: https://github.com/lettermint/lettermint-ruby/releases/tag/v0.1.0

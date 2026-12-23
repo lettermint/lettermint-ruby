@@ -1,15 +1,11 @@
 .DS_Store
 /.bundle/
 /.yardoc
-/_yardoc/
 /coverage/
 /doc/
 /pkg/
-/spec/reports/
 /tmp/
+/vendor/
 *.gem
-*.rbc
 Gemfile.lock
 .rspec_status
-.claude
-*.txt

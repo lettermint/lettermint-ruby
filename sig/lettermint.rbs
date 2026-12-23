@@ -1,0 +1,180 @@
+module Lettermint
+  VERSION: String
+
+  # What `EmailBuilder#attach` and the `attachments:` of an email accept.
+  type attachment = Attachment | Hash[Symbol, String?] | Hash[String, String?]
+
+  class Client
+    DEFAULT_BASE_URL: String
+    DEFAULT_TIMEOUT: Integer
+
+    attr_reader emails: Emails
+    attr_reader domains: Resources::Domains
+    attr_reader messages: Resources::Messages
+    attr_reader projects: Resources::Projects
+    attr_reader routes: Resources::Routes
+    attr_reader stats: Resources::Stats
+    attr_reader suppressions: Resources::Suppressions
+    attr_reader team: Resources::Team
+    attr_reader webhooks: Resources::Webhooks
+
+    def initialize: (?String? token, ?sending_token: String?, ?team_token: String?, ?base_url: String, ?timeout: Numeric, ?proxy: (String | false)?) -> void
+    def ping: (?timeout: Numeric?) -> String
+    def analytics: (?timeout: Numeric?, **untyped query) -> Types::AnalyticsResponse
+    def each_analytics_page: (?timeout: Numeric?, **untyped query) { (Types::AnalyticsResponse page) -> void } -> self
+                           | (?timeout: Numeric?, **untyped query) -> Enumerator[Types::AnalyticsResponse, void]
+    def blocked_file_types: (?timeout: Numeric?) -> Types::BlockedFileTypes
+    def close: () -> nil
+    def inspect: () -> String
+  end
+
+  class Resource
+    def inspect: () -> String
+  end
+
+  class Emails < Resource
+    def deliver: (
+      ?from: String?, ?to: (String | Array[String])?, ?subject: String?, ?html: String?, ?text: String?,
+      ?cc: (String | Array[String])?, ?bcc: (String | Array[String])?, ?reply_to: (String | Array[String])?,
+      ?attachments: Array[attachment]?, ?headers: Hash[untyped, String]?, ?metadata: Hash[untyped, String]?,
+      ?tag: String?, ?tags: Array[Hash[untyped, String]]?, ?route: String?, ?scheduled_at: (String | Time)?,
+      ?settings: Hash[untyped, untyped]?, ?sandbox_result: (String | Symbol)?,
+      ?idempotency_key: String?, ?timeout: Numeric?, **untyped
+    ) -> Types::SendMailResponse
+    def deliver_batch: (Array[Hash[untyped, untyped] | EmailBuilder] messages, ?idempotency_key: String?, ?timeout: Numeric?) -> Array[Types::SendMailResponse]
+    def compose: (**untyped message) -> EmailBuilder
+    def ping: (?timeout: Numeric?) -> String
+  end
+
+  class EmailBuilder
+    def from: (String? address) -> EmailBuilder
+    def to: (*(String | Array[String])? addresses) -> EmailBuilder
+    def cc: (*(String | Array[String])? addresses) -> EmailBuilder
+    def bcc: (*(String | Array[String])? addresses) -> EmailBuilder
+    def reply_to: (*(String | Array[String])? addresses) -> EmailBuilder
+    def subject: (String? subject) -> EmailBuilder
+    def html: (String? html) -> EmailBuilder
+    def text: (String? text) -> EmailBuilder
+    def headers: (Hash[untyped, String]? headers) -> EmailBuilder
+    def metadata: (Hash[untyped, String]? metadata) -> EmailBuilder
+    def tag: (String? tag) -> EmailBuilder
+    def tags: (Array[Hash[untyped, String]]? tags) -> EmailBuilder
+    def route: (String? route) -> EmailBuilder
+    def scheduled_at: ((String | Time)? time) -> EmailBuilder
+    def settings: (Hash[untyped, untyped]? settings) -> EmailBuilder
+    def sandbox_result: ((String | Symbol)? result) -> EmailBuilder
+    def attach: (attachment attachment) -> EmailBuilder
+    def build: () -> Hash[String, untyped]
+    def deliver: (?idempotency_key: String?, ?timeout: Numeric?) -> Types::SendMailResponse
+    def inspect: () -> String
+  end
+
+  class Attachment
+    attr_reader filename: String
+    attr_reader content: String
+    attr_reader content_type: String?
+    attr_reader content_id: String?
+
+    def self.from_bytes: (String filename, String bytes, ?content_type: String?, ?content_id: String?) -> Attachment
+    def self.from_base64: (String filename, String base64, ?content_type: String?, ?content_id: String?) -> Attachment
+    def self.from_path: (String | _ToPath path, ?filename: String?, ?content_type: String?, ?content_id: String?) -> Attachment
+    def to_h: () -> Hash[String, String]
+    def inspect: () -> String
+  end
+
+  class Webhook
+    DEFAULT_TOLERANCE: Integer
+    SIGNATURE_HEADER: String
+    DELIVERY_HEADER: String
+
+    attr_reader tolerance: Integer
+
+    def initialize: (String secret, ?tolerance: Integer) -> void
+    def verify: (String raw_body, untyped headers) -> WebhookPayload
+    def verify_signature: (String raw_body, String signature_header, ?(String | Integer)? timestamp) -> WebhookPayload
+    def inspect: () -> String
+  end
+
+  class APIObject
+    def initialize: (?Hash[untyped, untyped] attributes) -> void
+    def []: (String | Symbol name) -> untyped
+    def key?: (String | Symbol name) -> bool
+    def dig: (String | Symbol name, *untyped rest) -> untyped
+    def to_h: () -> Hash[String, untyped]
+    def to_json: (*untyped) -> String
+    def deconstruct_keys: (Array[Symbol]? keys) -> Hash[Symbol, untyped]
+    def ==: (untyped other) -> bool
+    def eql?: (untyped other) -> bool
+    def hash: () -> Integer
+    def inspect: () -> String
+    def to_s: () -> String
+  end
+
+  class WebhookPayload < APIObject
+    def id: () -> String?
+    def event: () -> String
+    def timestamp: () -> String?
+    def data: () -> Hash[String, untyped]
+  end
+
+  class Error < StandardError
+  end
+
+  class ConfigError < Error
+  end
+
+  class ClientValidationError < Error
+    attr_reader field: String?
+  end
+
+  class APIError < Error
+    attr_reader status: Integer
+    attr_reader code: String?
+    attr_reader details: untyped
+    attr_reader body: untyped
+  end
+
+  class AuthenticationError < APIError
+  end
+
+  class PermissionDeniedError < APIError
+  end
+
+  class NotFoundError < APIError
+  end
+
+  class ConflictError < APIError
+  end
+
+  class ValidationError < APIError
+    attr_reader errors: Hash[String, Array[String]]?
+  end
+
+  class RateLimitError < APIError
+    attr_reader retry_after: Integer?
+  end
+
+  class ServerError < APIError
+    attr_reader retry_after: Integer?
+  end
+
+  class TimeoutError < Error
+    attr_reader timeout: Numeric
+  end
+
+  class ConnectionError < Error
+  end
+
+  class UnexpectedResponseError < Error
+    attr_reader status: Integer
+    attr_reader body_excerpt: String
+  end
+
+  class RedirectError < Error
+    attr_reader status: Integer
+  end
+
+  class WebhookVerificationError < Error
+    attr_reader reason: Symbol
+  end
+end

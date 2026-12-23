@@ -1,0 +1,169 @@
+module Lettermint
+  module Resources
+    class Domains < Resource
+      def list: (?timeout: Numeric?, **untyped query) -> Types::ListDomainsResponse
+      def each: (?timeout: Numeric?, **untyped query) { (Types::DomainListData item) -> void } -> self
+               | (?timeout: Numeric?, **untyped query) -> Enumerator[Types::DomainListData, void]
+      def create: (?timeout: Numeric?, **untyped params) -> Types::DomainData
+      def retrieve: (String domain_id, ?timeout: Numeric?, **untyped query) -> Types::DomainData
+      def delete: (String domain_id, ?timeout: Numeric?) -> Types::MessageResponse
+      def verify_dns_records: (String domain_id, ?timeout: Numeric?) -> Types::DnsVerificationSuccessResponse
+      def verify_dns_record: (String domain_id, String record_id, ?timeout: Numeric?) -> Types::MessageResponse
+      def update_projects: (String domain_id, ?timeout: Numeric?, **untyped params) -> Types::DomainMutationResponse
+      def start_dkim_upgrade: (String domain_id, ?timeout: Numeric?) -> Types::DomainMutationResponse
+      def cancel_dkim_upgrade: (String domain_id, ?timeout: Numeric?) -> Types::DomainMutationResponse
+      def activate_dkim_upgrade: (String domain_id, ?timeout: Numeric?) -> Types::DomainMutationResponse
+      def rotate_dkim_key: (String domain_id, ?timeout: Numeric?) -> Types::DomainMutationResponse
+      def reactivate: (String domain_id, ?timeout: Numeric?) -> Types::DomainMutationResponse
+    end
+
+    class Messages < Resource
+      def list: (?timeout: Numeric?, **untyped query) -> Types::ListMessagesResponse
+      def each: (?timeout: Numeric?, **untyped query) { (Types::MessageListData item) -> void } -> self
+               | (?timeout: Numeric?, **untyped query) -> Enumerator[Types::MessageListData, void]
+      def retrieve: (String message_id, ?timeout: Numeric?) -> Types::MessageData
+      def events: (String message_id, ?timeout: Numeric?, **untyped query) -> Types::ListMessageEventsResponse
+      def each_event: (String message_id, ?timeout: Numeric?, **untyped query) { (Types::MessageEventData item) -> void } -> self
+                     | (String message_id, ?timeout: Numeric?, **untyped query) -> Enumerator[Types::MessageEventData, void]
+      def source: (String message_id, ?timeout: Numeric?) -> String
+      def html: (String message_id, ?timeout: Numeric?) -> String
+      def text: (String message_id, ?timeout: Numeric?) -> String
+      def reschedule: (String message_id, ?timeout: Numeric?, **untyped params) -> Types::ScheduledMessage
+      def cancel: (String message_id, ?timeout: Numeric?) -> Types::ScheduledMessage
+      def process: (String message_id, ?idempotency_key: String?, ?timeout: Numeric?) -> Types::ProcessInboundMessageResponse
+      def resend: (String message_id, ?idempotency_key: String?, ?timeout: Numeric?, **untyped params) -> Types::PendingSendMailResponse
+    end
+
+    class ReportForwarding < Resource
+      def retrieve: (String project_id, ?timeout: Numeric?) -> Types::GetReportForwardingResponse
+      def update: (String project_id, ?timeout: Numeric?, **untyped params) -> Types::UpdateReportForwardingResponse
+      def delete: (String project_id, ?timeout: Numeric?) -> nil
+      def verify: (String project_id, ?timeout: Numeric?, **untyped params) -> Types::VerifyReportForwardingResponse
+      def resend_code: (String project_id, ?timeout: Numeric?) -> Types::ResendReportForwardingCodeResponse
+    end
+
+    class ProjectApiTokens < Resource
+      def list: (String project_id, ?timeout: Numeric?, **untyped query) -> Types::ListProjectApiTokensResponse
+      def each: (String project_id, ?timeout: Numeric?, **untyped query) { (Types::ProjectApiToken item) -> void } -> self
+               | (String project_id, ?timeout: Numeric?, **untyped query) -> Enumerator[Types::ProjectApiToken, void]
+      def create: (String project_id, ?timeout: Numeric?, **untyped params) -> Types::ProjectApiTokenCreatedResponse
+      def delete: (String project_id, String token_id, ?timeout: Numeric?) -> Types::MessageResponse
+    end
+
+    class TrackingDomain < Resource
+      def retrieve: (String project_id, ?timeout: Numeric?) -> Types::ProjectTrackingDomain
+      def update: (String project_id, ?timeout: Numeric?, **untyped params) -> Types::ProjectTrackingDomainMutationResponse
+      def delete: (String project_id, ?timeout: Numeric?) -> nil
+      def verify: (String project_id, ?timeout: Numeric?) -> Types::ProjectTrackingDomainVerificationResponse
+    end
+
+    class Projects < Resource
+      attr_reader report_forwarding: ReportForwarding
+      attr_reader api_tokens: ProjectApiTokens
+      attr_reader tracking_domain: TrackingDomain
+      def list: (?timeout: Numeric?, **untyped query) -> Types::ListProjectsResponse
+      def each: (?timeout: Numeric?, **untyped query) { (Types::ProjectListData item) -> void } -> self
+               | (?timeout: Numeric?, **untyped query) -> Enumerator[Types::ProjectListData, void]
+      def create: (?timeout: Numeric?, **untyped params) -> Types::ProjectCreatedData
+      def retrieve: (String project_id, ?timeout: Numeric?, **untyped query) -> Types::ProjectData
+      def update: (String project_id, ?timeout: Numeric?, **untyped params) -> Types::ProjectMutationResponse
+      def delete: (String project_id, ?timeout: Numeric?) -> Types::MessageResponse
+      def rotate_token: (String project_id, ?timeout: Numeric?) -> Types::RotateProjectTokenResponse
+    end
+
+    class InboundRules < Resource
+      def list: (String route_id, ?timeout: Numeric?) -> Types::InboundRuleListResponse
+      def create: (String route_id, ?timeout: Numeric?, **untyped params) -> Types::InboundRuleMutationResponse
+      def update: (String route_id, String rule_id, ?timeout: Numeric?, **untyped params) -> Types::InboundRuleMutationResponse
+      def delete: (String route_id, String rule_id, ?timeout: Numeric?) -> Types::MessageResponse
+    end
+
+    class Routes < Resource
+      attr_reader inbound_rules: InboundRules
+      def list: (String project_id, ?timeout: Numeric?, **untyped query) -> Types::ListRoutesResponse
+      def each: (String project_id, ?timeout: Numeric?, **untyped query) { (Types::RouteListData item) -> void } -> self
+               | (String project_id, ?timeout: Numeric?, **untyped query) -> Enumerator[Types::RouteListData, void]
+      def create: (String project_id, ?timeout: Numeric?, **untyped params) -> Types::RouteMutationResponse
+      def retrieve: (String route_id, ?timeout: Numeric?, **untyped query) -> Types::RouteData
+      def update: (String route_id, ?timeout: Numeric?, **untyped params) -> Types::RouteMutationResponse
+      def delete: (String route_id, ?timeout: Numeric?) -> Types::MessageResponse
+      def verify_inbound_domain: (String route_id, ?timeout: Numeric?) -> Types::InboundDomainVerificationResponse
+    end
+
+    class Stats < Resource
+      def retrieve: (?timeout: Numeric?, **untyped query) -> Types::StatsData
+    end
+
+    class Suppressions < Resource
+      def list: (?timeout: Numeric?, **untyped query) -> Types::ListSuppressionsResponse
+      def each: (?timeout: Numeric?, **untyped query) { (Types::SuppressedRecipientData item) -> void } -> self
+               | (?timeout: Numeric?, **untyped query) -> Enumerator[Types::SuppressedRecipientData, void]
+      def create: (?timeout: Numeric?, **untyped params) -> Types::SuppressionStoreResponse
+      def delete: (String suppression_id, ?timeout: Numeric?) -> Types::DeleteSuppressionResponse
+    end
+
+    class TeamMembers < Resource
+      def list: (?timeout: Numeric?, **untyped query) -> Types::ListTeamMembersResponse
+      def each: (?timeout: Numeric?, **untyped query) { (Types::TeamMemberData item) -> void } -> self
+               | (?timeout: Numeric?, **untyped query) -> Enumerator[Types::TeamMemberData, void]
+      def retrieve: (String user_id, ?timeout: Numeric?) -> Types::TeamMemberData
+      def update_assignment: (String user_id, ?timeout: Numeric?, **untyped params) -> Types::TeamMemberData
+      def remove: (String user_id, ?timeout: Numeric?) -> Types::MessageResponse
+    end
+
+    class TeamInvites < Resource
+      def list: (?timeout: Numeric?, **untyped query) -> Types::ListTeamInvitesResponse
+      def each: (?timeout: Numeric?, **untyped query) { (Types::TeamInviteData item) -> void } -> self
+               | (?timeout: Numeric?, **untyped query) -> Enumerator[Types::TeamInviteData, void]
+      def retrieve: (String invite_id, ?timeout: Numeric?) -> Types::TeamInviteData
+      def create: (?timeout: Numeric?, **untyped params) -> Types::TeamInviteData
+      def update: (String invite_id, ?timeout: Numeric?, **untyped params) -> Types::TeamInviteData
+      def revoke: (String invite_id, ?timeout: Numeric?) -> Types::MessageResponse
+    end
+
+    class TeamApiTokens < Resource
+      def list: (?timeout: Numeric?, **untyped query) -> Types::ListTeamApiTokensResponse
+      def each: (?timeout: Numeric?, **untyped query) { (Types::TeamApiToken item) -> void } -> self
+               | (?timeout: Numeric?, **untyped query) -> Enumerator[Types::TeamApiToken, void]
+      def create: (?timeout: Numeric?, **untyped params) -> Types::TeamApiTokenCreatedResponse
+      def update: (String token_id, ?timeout: Numeric?, **untyped params) -> Types::TeamApiToken
+      def delete: (String token_id, ?timeout: Numeric?) -> Types::MessageResponse
+    end
+
+    class Team < Resource
+      attr_reader members: TeamMembers
+      attr_reader invites: TeamInvites
+      attr_reader api_tokens: TeamApiTokens
+      def retrieve: (?timeout: Numeric?, **untyped query) -> Types::TeamData
+      def update: (?timeout: Numeric?, **untyped params) -> Types::TeamMutationResponse
+      def usage: (?timeout: Numeric?) -> Types::TeamUsageDetailData
+      def roles: (?timeout: Numeric?) -> Types::TeamRoleListResponse
+      def retrieve_role: (String role_id, ?timeout: Numeric?) -> Types::TeamRoleData
+      def create_role: (?timeout: Numeric?, **untyped params) -> Types::TeamRoleData
+      def update_role: (String role_id, ?timeout: Numeric?, **untyped params) -> Types::TeamRoleData
+      def delete_role: (String role_id, ?timeout: Numeric?, **untyped query) -> Types::MessageResponse
+      def duplicate_role: (String role_id, ?timeout: Numeric?, **untyped params) -> Types::TeamRoleData
+    end
+
+    class WebhookDeliveries < Resource
+      def list: (String webhook_id, ?timeout: Numeric?, **untyped query) -> Types::ListWebhookDeliveriesResponse
+      def each: (String webhook_id, ?timeout: Numeric?, **untyped query) { (Types::WebhookDeliveryListData item) -> void } -> self
+               | (String webhook_id, ?timeout: Numeric?, **untyped query) -> Enumerator[Types::WebhookDeliveryListData, void]
+      def retrieve: (String webhook_id, String delivery_id, ?timeout: Numeric?) -> Types::WebhookDeliveryData
+      def retry: (String webhook_id, String delivery_id, ?timeout: Numeric?) -> Types::RetryWebhookDeliveryResponse
+    end
+
+    class Webhooks < Resource
+      attr_reader deliveries: WebhookDeliveries
+      def list: (?timeout: Numeric?, **untyped query) -> Types::ListWebhooksResponse
+      def each: (?timeout: Numeric?, **untyped query) { (Types::WebhookListData item) -> void } -> self
+               | (?timeout: Numeric?, **untyped query) -> Enumerator[Types::WebhookListData, void]
+      def create: (?timeout: Numeric?, **untyped params) -> Types::WebhookSecretResponse
+      def retrieve: (String webhook_id, ?timeout: Numeric?) -> Types::WebhookData
+      def update: (String webhook_id, ?timeout: Numeric?, **untyped params) -> Types::WebhookMutationResponse
+      def delete: (String webhook_id, ?timeout: Numeric?) -> Types::MessageResponse
+      def test: (String webhook_id, ?timeout: Numeric?, **untyped params) -> Types::TestWebhookResponse
+      def regenerate_secret: (String webhook_id, ?timeout: Numeric?) -> Types::WebhookSecretResponse
+    end
+  end
+end

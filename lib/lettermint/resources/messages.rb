@@ -1,79 +1,114 @@
 # frozen_string_literal: true
 
+require_relative "../resource"
+
 module Lettermint
   module Resources
-    # Messages resource for viewing sent and received messages.
-    class Messages < Base
-      # List messages.
-      # @param page_size [Integer, nil] Number of items per page (default: 30)
-      # @param page_cursor [String, nil] Cursor for pagination
-      # @param sort [String, nil] Sort field: type, status, from_email, subject, created_at, status_changed_at
-      # @param type [String, nil] Filter: inbound, outbound
-      # @param status [String, nil] Filter by status
-      # @param route_id [String, nil] Filter by route ID
-      # @param domain_id [String, nil] Filter by domain ID
-      # @param tag [String, nil] Filter by tag
-      # @param from_email [String, nil] Filter by sender email
-      # @param subject [String, nil] Filter by subject
-      # @param from_date [String, nil] Filter from date (Y-m-d)
-      # @param to_date [String, nil] Filter to date (Y-m-d)
-      # @return [Hash] Paginated list of messages
-      # rubocop:disable-next Metrics/ParameterLists
-      def list(page_size: nil, page_cursor: nil, sort: nil, type: nil, status: nil,
-               route_id: nil, domain_id: nil, tag: nil, from_email: nil, subject: nil,
-               from_date: nil, to_date: nil)
-        params = build_params(
-          page_size: page_size,
-          page_cursor: page_cursor,
-          sort: sort,
-          type: type,
-          status: status,
-          route_id: route_id,
-          domain_id: domain_id,
-          tag: tag,
-          from_email: from_email,
-          subject: subject,
-          from_date: from_date,
-          to_date: to_date
-        )
-        @http_client.get(path: '/messages', params: params)
+    # Sent and received messages. Uses the team token.
+    #
+    # {#reschedule}, {#cancel} and {#resend} use the sending token when no team token is configured.
+    class Messages < Resource
+      # Lists messages, one page at a time.
+      #
+      # @param query [Hash] see {Types::ListMessagesQuery}
+      # @return [Types::ListMessagesResponse]
+      def list(timeout: nil, **query)
+        request("GET /messages", "messages.list", query:, timeout:)
       end
 
-      # Get message details.
-      # @param id [String] Message ID
-      # @return [Hash] Message data
-      def find(id)
-        @http_client.get(path: "/messages/#{id}")
+      # Yields every message, and requests the next pages as needed.
+      #
+      # @param query [Hash] see {Types::ListMessagesQuery}
+      # @yieldparam item [Types::MessageListData]
+      # @return [self, Enumerator<Types::MessageListData>] an Enumerator when no block is given
+      def each(timeout: nil, **query, &)
+        paginate("GET /messages", "messages.each", query:, timeout:, &)
       end
 
-      # Get message events (delivery history).
-      # @param id [String] Message ID
-      # @param sort [String, nil] Sort field: timestamp, event
-      # @return [Hash] List of message events
-      def events(id, sort: nil)
-        params = sort ? { 'sort' => sort } : nil
-        @http_client.get(path: "/messages/#{id}/events", params: params)
+      # Returns a message.
+      #
+      # @return [Types::MessageData]
+      def retrieve(message_id, timeout: nil)
+        request("GET /messages/{messageId}", "messages.retrieve", path: { "messageId" => message_id }, timeout:)
       end
 
-      # Get raw message source (RFC822 format).
-      # @param id [String] Message ID
-      # @return [String] Raw message source (message/rfc822)
-      def source(id)
-        @http_client.get(path: "/messages/#{id}/source", headers: { 'Accept' => 'message/rfc822' })
+      # Lists the events of a message, one page at a time.
+      #
+      # @param query [Hash] see {Types::ListMessageEventsQuery}
+      # @return [Types::ListMessageEventsResponse]
+      def events(message_id, timeout: nil, **query)
+        request("GET /messages/{messageId}/events", "messages.events",
+                path: { "messageId" => message_id }, query:, timeout:)
       end
 
-      # Get message HTML body.
-      # @param id [String] Message ID
-      # @return [String] HTML content (text/html)
-      def html(id)
-        @http_client.get(path: "/messages/#{id}/html", headers: { 'Accept' => 'text/html' })
+      # Yields every event of a message, and requests the next pages as needed.
+      #
+      # @param query [Hash] see {Types::ListMessageEventsQuery}
+      # @yieldparam item [Types::MessageEventData]
+      # @return [self, Enumerator<Types::MessageEventData>] an Enumerator when no block is given
+      def each_event(message_id, timeout: nil, **query, &)
+        paginate("GET /messages/{messageId}/events", "messages.each_event",
+                 path: { "messageId" => message_id }, query:, timeout:, &)
       end
 
-      # Get message plain text body.
-      # @param id [String] Message ID
-      # @return [String] Plain text content (text/plain)
-      def text(id)
-        @http_client.get(path: "/messages/#{id}/text", headers: { 'Accept' => 'text/plain' })
+      # Returns the raw RFC 822 source.
+      #
+      # @return [String]
+      def source(message_id, timeout: nil)
+        request("GET /messages/{messageId}/source", "messages.source", path: { "messageId" => message_id }, timeout:)
+      end
+
+      # Returns the HTML body.
+      #
+      # @return [String]
+      def html(message_id, timeout: nil)
+        request("GET /messages/{messageId}/html", "messages.html", path: { "messageId" => message_id }, timeout:)
+      end
+
+      # Returns the plain-text body.
+      #
+      # @return [String]
+      def text(message_id, timeout: nil)
+        request("GET /messages/{messageId}/text", "messages.text", path: { "messageId" => message_id }, timeout:)
+      end
+
+      # Moves a scheduled message to another delivery time.
+      #
+      # @param params [Hash] see {Types::RescheduleMessageRequest}
+      # @return [Types::ScheduledMessage]
+      def reschedule(message_id, timeout: nil, **params)
+        request("PATCH /messages/{messageId}", "messages.reschedule",
+                path: { "messageId" => message_id }, body: params, timeout:)
+      end
+
+      # Cancels a scheduled message.
+      #
+      # @return [Types::ScheduledMessage]
+      def cancel(message_id, timeout: nil)
+        request("POST /messages/{messageId}/cancel", "messages.cancel", path: { "messageId" => message_id }, timeout:)
+      end
+
+      # Releases one quarantined inbound message for webhook delivery.
+      #
+      # @param idempotency_key [String, nil] sent as the `Idempotency-Key` header
+      # @return [Types::ProcessInboundMessageResponse]
+      def process(message_id, idempotency_key: nil, timeout: nil)
+        request("POST /messages/{messageId}/process", "messages.process",
+                path: { "messageId" => message_id }, idempotency_key:, timeout:)
+      end
+
+      # Sends the stored content of a sent message again, as a new message with its own ID.
+      #
+      # Every original recipient receives it again, unless you choose some of them with `recipients: [...]`. The new
+      # message links to the original through `resent_from_message_id`. A message can be resent while its content is
+      # retained (otherwise HTTP 410), at most 5 times in 24 hours.
+      #
+      # @param params [Hash] see {Types::ResendMessageRequest}
+      # @param idempotency_key [String, nil] sent as the `Idempotency-Key` header
+      # @return [Types::PendingSendMailResponse]
+      def resend(message_id, idempotency_key: nil, timeout: nil, **params)
+        request("POST /messages/{messageId}/resend", "messages.resend",
+                path: { "messageId" => message_id }, body: (params unless params.empty?), idempotency_key:, timeout:)
       end
     end
   end

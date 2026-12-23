@@ -1,196 +1,100 @@
 # frozen_string_literal: true
 
-require 'spec_helper'
-require 'openssl'
-
 RSpec.describe Lettermint::Webhook do
-  let(:secret) { 'whsec_test_secret_key' }
-  let(:payload) { '{"event":"email.delivered","data":{"message_id":"msg_123"}}' }
-  let(:timestamp) { Time.now.to_i }
+  let(:secret) { "whsec_test" }
+  let(:webhook) { described_class.new(secret) }
+  let(:body) do
+    '{"id":"1","event":"message.delivered","timestamp":"2030-01-01T00:00:00Z","data":{"message_id":"m"},"test":true}'
+  end
+  let(:now) { Time.now.to_i }
 
-  let(:signature_hash) do
-    signed_content = "#{timestamp}.#{payload}"
-    OpenSSL::HMAC.hexdigest('SHA256', secret, signed_content)
+  def sign(body, timestamp, key = secret)
+    "t=#{timestamp},v1=#{OpenSSL::HMAC.hexdigest("SHA256", key, "#{timestamp}.#{body}")}"
   end
 
-  let(:signature_header) { "t=#{timestamp},v1=#{signature_hash}" }
-
-  subject(:webhook) { described_class.new(secret: secret) }
-
-  describe '#initialize' do
-    it 'raises ArgumentError for empty secret' do
-      expect { described_class.new(secret: '') }.to raise_error(ArgumentError, /cannot be empty/)
-    end
-
-    it 'raises ArgumentError for nil secret' do
-      expect { described_class.new(secret: nil) }.to raise_error(ArgumentError, /cannot be empty/)
-    end
+  def headers(signature = sign(body, now), delivery = now.to_s)
+    { "X-Lettermint-Signature" => signature, "X-Lettermint-Delivery" => delivery }
   end
 
-  describe '#verify' do
-    it 'returns parsed payload for valid signature' do
-      result = webhook.verify(payload, signature_header)
-      expect(result).to eq(JSON.parse(payload))
-    end
+  def reason
+    yield
+    :none
+  rescue Lettermint::WebhookVerificationError => e
+    e.reason
+  end
 
-    it 'raises InvalidSignatureError for wrong secret' do
-      bad_webhook = described_class.new(secret: 'wrong_secret')
+  it "returns the payload" do
+    payload = webhook.verify(body, headers)
+    expect(payload).to be_a(Lettermint::WebhookPayload)
+    expect(payload).to have_attributes(id: "1", event: "message.delivered", data: { "message_id" => "m" })
+    expect(payload["test"]).to be(true)
+  end
 
-      expect { bad_webhook.verify(payload, signature_header) }
-        .to raise_error(Lettermint::InvalidSignatureError)
-    end
+  it "reads headers in every common form" do
+    rack = { "HTTP_X_LETTERMINT_SIGNATURE" => sign(body, now), "HTTP_X_LETTERMINT_DELIVERY" => now.to_s,
+             "rack.input" => 1 }
+    [headers.transform_keys(&:downcase), headers.transform_keys(&:to_sym), headers.transform_values { |value| [value] },
+     headers.to_a, rack].each { |form| expect(webhook.verify(body, form).id).to eq("1") }
+  end
 
-    it 'raises InvalidSignatureError for tampered payload' do
-      tampered = '{"event":"email.delivered","data":{"message_id":"msg_HACKED"}}'
+  it "accepts any matching v1 signature, in upper case too" do
+    old = "v1=#{"0" * 64}"
+    expect(webhook.verify(body, headers("#{old},#{sign(body, now)},v2=x")).id).to eq("1")
+    signature = sign(body, now).sub(/v1=(\h+)/) { "v1=#{Regexp.last_match(1).upcase}" }
+    expect(webhook.verify(body, headers(signature)).id).to eq("1")
+  end
 
-      expect { webhook.verify(tampered, signature_header) }
-        .to raise_error(Lettermint::InvalidSignatureError)
-    end
+  it "rejects a delivery that is not genuine" do
+    signature = sign(body, now)
+    {
+      ["#{body} ", headers] => :signature_mismatch,
+      [body, headers(sign(body, now, "other"))] => :signature_mismatch,
+      [body, {}] => :signature_header_missing,
+      [body, headers("")] => :signature_header_missing,
+      [body, headers.merge("x-lettermint-signature" => "x")] => :signature_header_malformed,
+      [body, { "X-Lettermint-Signature" => signature }] => :delivery_header_missing,
+      [body, headers(signature, "1")] => :delivery_timestamp_mismatch,
+      [body, headers.merge("x-lettermint-delivery" => "1")] => :delivery_timestamp_mismatch,
+      ["", headers] => :body_invalid,
+      [{}, headers] => :body_invalid
+    }.each { |arguments, expected| expect(reason { webhook.verify(*arguments) }).to eq(expected) }
+  end
 
-    it 'raises WebhookVerificationError for invalid signature format' do
-      expect { webhook.verify(payload, 'garbage') }
-        .to raise_error(Lettermint::WebhookVerificationError, /Invalid signature format/)
-    end
-
-    it 'raises WebhookVerificationError for nil signature' do
-      expect { webhook.verify(payload, nil) }
-        .to raise_error(Lettermint::WebhookVerificationError, /Invalid signature format/)
-    end
-
-    it 'raises TimestampToleranceError for old timestamp' do
-      old_ts = Time.now.to_i - 600
-      old_content = "#{old_ts}.#{payload}"
-      old_hash = OpenSSL::HMAC.hexdigest('SHA256', secret, old_content)
-      old_sig = "t=#{old_ts},v1=#{old_hash}"
-
-      expect { webhook.verify(payload, old_sig) }
-        .to raise_error(Lettermint::TimestampToleranceError, /too old or too far in the future/)
-    end
-
-    it 'raises TimestampToleranceError for future timestamp' do
-      future_ts = Time.now.to_i + 600
-      future_content = "#{future_ts}.#{payload}"
-      future_hash = OpenSSL::HMAC.hexdigest('SHA256', secret, future_content)
-      future_sig = "t=#{future_ts},v1=#{future_hash}"
-
-      expect { webhook.verify(payload, future_sig) }
-        .to raise_error(Lettermint::TimestampToleranceError)
-    end
-
-    it 'accepts timestamp within tolerance' do
-      recent_ts = Time.now.to_i - 100
-      recent_content = "#{recent_ts}.#{payload}"
-      recent_hash = OpenSSL::HMAC.hexdigest('SHA256', secret, recent_content)
-      recent_sig = "t=#{recent_ts},v1=#{recent_hash}"
-
-      result = webhook.verify(payload, recent_sig)
-      expect(result).to eq(JSON.parse(payload))
-    end
-
-    it 'validates cross-referenced timestamp' do
-      expect { webhook.verify(payload, signature_header, timestamp: timestamp + 1) }
-        .to raise_error(Lettermint::WebhookVerificationError, /Timestamp mismatch between header and signature/)
-    end
-
-    it 'accepts matching cross-referenced timestamp' do
-      result = webhook.verify(payload, signature_header, timestamp: timestamp)
-      expect(result).to eq(JSON.parse(payload))
-    end
-
-    it 'raises WebhookJsonDecodeError for invalid JSON payload' do
-      bad_payload = 'not json'
-      bad_content = "#{timestamp}.#{bad_payload}"
-      bad_hash = OpenSSL::HMAC.hexdigest('SHA256', secret, bad_content)
-      bad_sig = "t=#{timestamp},v1=#{bad_hash}"
-
-      expect { webhook.verify(bad_payload, bad_sig) }
-        .to raise_error(Lettermint::WebhookJsonDecodeError) { |e|
-          expect(e.original_exception).to be_a(JSON::ParserError)
-        }
-    end
-
-    it 'uses custom tolerance' do
-      lax_webhook = described_class.new(secret: secret, tolerance: 1000)
-      old_ts = Time.now.to_i - 800
-      old_content = "#{old_ts}.#{payload}"
-      old_hash = OpenSSL::HMAC.hexdigest('SHA256', secret, old_content)
-      old_sig = "t=#{old_ts},v1=#{old_hash}"
-
-      result = lax_webhook.verify(payload, old_sig)
-      expect(result).to eq(JSON.parse(payload))
+  it "rejects malformed signature headers" do
+    hex = "0" * 64
+    ["v1=#{hex}", "t=1", "t=1,v1=abc", "t=1,t=1,v1=#{hex}", "t=x,v1=#{hex}", "t=,v1=#{hex}", "t,v1=#{hex}",
+     "t=1é,v1=#{hex}",
+     "t=99999999999999999,v1=#{hex}", "t=9999999999999999,v1=#{hex}", "t=1,v1=#{hex}\n0"].each do |signature|
+      expect(reason { webhook.verify_signature(body, signature) }).to eq(:signature_header_malformed), signature
     end
   end
 
-  describe '#verify_headers' do
-    it 'verifies from headers hash' do
-      headers = {
-        'X-Lettermint-Signature' => signature_header,
-        'X-Lettermint-Delivery' => timestamp.to_s
-      }
-
-      result = webhook.verify_headers(headers, payload)
-      expect(result).to eq(JSON.parse(payload))
+  it "checks the age in both directions" do
+    [-301, 301].each do |offset|
+      expect(reason { webhook.verify_signature(body, sign(body, now + offset)) }).to eq(:timestamp_out_of_tolerance)
     end
+    allow(Time).to receive(:now).and_return(Time.at(1000))
+    expect(described_class.new(secret, tolerance: 0).verify_signature(body, sign(body, 1000), 1000).id).to eq("1")
+    expect(webhook.verify_signature(body, sign(body, 1300)).id).to eq("1")
+  end
 
-    it 'handles case-insensitive headers' do
-      headers = {
-        'x-lettermint-signature' => signature_header,
-        'x-lettermint-delivery' => timestamp.to_s
-      }
-
-      result = webhook.verify_headers(headers, payload)
-      expect(result).to eq(JSON.parse(payload))
-    end
-
-    it 'raises when signature header is missing' do
-      headers = { 'X-Lettermint-Delivery' => timestamp.to_s }
-
-      expect { webhook.verify_headers(headers, payload) }
-        .to raise_error(Lettermint::WebhookVerificationError, /Missing/)
-    end
-
-    it 'raises when delivery header is missing' do
-      headers = { 'X-Lettermint-Signature' => signature_header }
-
-      expect { webhook.verify_headers(headers, payload) }
-        .to raise_error(Lettermint::WebhookVerificationError, /Missing/)
-    end
-
-    it 'raises for non-integer delivery header' do
-      headers = {
-        'X-Lettermint-Signature' => signature_header,
-        'X-Lettermint-Delivery' => 'not-a-number'
-      }
-
-      expect { webhook.verify_headers(headers, payload) }
-        .to raise_error(Lettermint::WebhookVerificationError, /Invalid/)
-    end
-
-    it 'raises for non-string delivery header (e.g. Array from Rack)' do
-      headers = {
-        'X-Lettermint-Signature' => signature_header,
-        'X-Lettermint-Delivery' => [timestamp.to_s]
-      }
-
-      expect { webhook.verify_headers(headers, payload) }
-        .to raise_error(Lettermint::WebhookVerificationError, /Invalid/)
+  it "rejects a signed body that is not a JSON object" do
+    ["not json", "[]", "\xFF"].each do |text|
+      error = error_of { webhook.verify_signature(text, sign(text.b, now)) }
+      expect(error).to have_attributes(reason: :payload_invalid, cause: nil)
     end
   end
 
-  describe '.verify_signature' do
-    it 'provides a static convenience method' do
-      result = described_class.verify_signature(payload, signature_header, secret: secret)
-      expect(result).to eq(JSON.parse(payload))
-    end
+  it "rejects invalid arguments" do
+    expect { described_class.new("") }.to raise_error(Lettermint::ConfigError)
+    expect { described_class.new(nil) }.to raise_error(Lettermint::ConfigError)
+    [-1, 1.5, nil].each { |tolerance| expect { described_class.new("a", tolerance:) }.to raise_error(Lettermint::ConfigError) }
+    expect { webhook.verify(body, sign(body, now)) }.to raise_error(Lettermint::ConfigError, /verify_signature/)
+    expect { webhook.verify(body, nil) }.to raise_error(Lettermint::ConfigError)
+  end
 
-    it 'passes tolerance through' do
-      old_ts = Time.now.to_i - 400
-      old_content = "#{old_ts}.#{payload}"
-      old_hash = OpenSSL::HMAC.hexdigest('SHA256', secret, old_content)
-      old_sig = "t=#{old_ts},v1=#{old_hash}"
-
-      expect { described_class.verify_signature(payload, old_sig, secret: secret, tolerance: 100) }
-        .to raise_error(Lettermint::TimestampToleranceError)
-    end
+  it "does not show the secret" do
+    expect(webhook.inspect).to eq("#<Lettermint::Webhook tolerance=300>")
+    expect { Marshal.dump(webhook) }.to raise_error(TypeError)
   end
 end

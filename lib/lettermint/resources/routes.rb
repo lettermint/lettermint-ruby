@@ -1,91 +1,78 @@
 # frozen_string_literal: true
 
+require_relative "../resource"
+require_relative "inbound_rules"
+
 module Lettermint
   module Resources
-    # Routes resource for managing project routes (transactional, broadcast, inbound).
-    # Can be instantiated with a project_id for scoped operations or without for direct route access.
-    class Routes < Base
-      # @param http_client [HttpClient] HTTP client instance
-      # @param project_id [String, nil] Optional project ID for scoped operations
-      def initialize(http_client:, project_id: nil)
-        super(http_client: http_client)
-        @project_id = project_id
+    # The routes of a project. Uses the team token.
+    class Routes < Resource
+      # @return [InboundRules] the inbound rules of an inbound route
+      attr_reader :inbound_rules
+
+      # @api private
+      def initialize(transport)
+        super
+        @inbound_rules = InboundRules.new(transport)
       end
 
-      # List routes for a project.
-      # Requires project_id to be set (via constructor or projects.routes(id)).
-      # @param page_size [Integer, nil] Number of items per page (default: 30)
-      # @param page_cursor [String, nil] Cursor for pagination
-      # @param sort [String, nil] Sort field: name, slug, created_at (prefix - for desc)
-      # @param route_type [String, nil] Filter: transactional, broadcast, inbound
-      # @param is_default [Boolean, nil] Filter by default route status
-      # @param search [String, nil] Search filter
-      # @return [Hash] Paginated list of routes
-      # rubocop:disable-next Metrics/ParameterLists
-      def list(page_size: nil, page_cursor: nil, sort: nil, route_type: nil,
-               is_default: nil, search: nil)
-        raise ArgumentError, 'project_id required for listing routes' unless @project_id
-
-        params = build_params(
-          page_size: page_size,
-          page_cursor: page_cursor,
-          sort: sort,
-          route_type: route_type,
-          is_default: is_default,
-          search: search
-        )
-        @http_client.get(path: "/projects/#{@project_id}/routes", params: params)
+      # Lists the routes of a project, one page at a time.
+      #
+      # @param query [Hash] see {Types::ListRoutesQuery}
+      # @return [Types::ListRoutesResponse]
+      def list(project_id, timeout: nil, **query)
+        request("GET /projects/{projectId}/routes", "routes.list",
+                path: { "projectId" => project_id }, query:, timeout:)
       end
 
-      # Create a new route in a project.
-      # Requires project_id to be set.
-      # @param name [String] Route name (max 255 chars)
-      # @param route_type [String] Type: transactional, broadcast, inbound
-      # @param slug [String, nil] Optional slug (max 255 chars)
-      # @return [Hash] Created route data
-      def create(name:, route_type:, slug: nil)
-        raise ArgumentError, 'project_id required for creating routes' unless @project_id
-
-        data = { name: name, route_type: route_type }
-        data[:slug] = slug if slug
-        @http_client.post(path: "/projects/#{@project_id}/routes", data: data)
+      # Yields every route of a project, and requests the next pages as needed.
+      #
+      # @param query [Hash] see {Types::ListRoutesQuery}
+      # @yieldparam item [Types::RouteListData]
+      # @return [self, Enumerator<Types::RouteListData>] an Enumerator when no block is given
+      def each(project_id, timeout: nil, **query, &)
+        paginate("GET /projects/{projectId}/routes", "routes.each",
+                 path: { "projectId" => project_id }, query:, timeout:, &)
       end
 
-      # Get route details.
-      # @param id [String] Route ID
-      # @param include [String, nil] Related data: project, statistics
-      # @return [Hash] Route data
-      def find(id, include: nil)
-        params = include ? { 'include' => include } : nil
-        @http_client.get(path: "/routes/#{id}", params: params)
+      # Creates a route in a project.
+      #
+      # @param params [Hash] see {Types::StoreRouteData}
+      # @return [Types::RouteMutationResponse]
+      def create(project_id, timeout: nil, **params)
+        request("POST /projects/{projectId}/routes", "routes.create",
+                path: { "projectId" => project_id }, body: params, timeout:)
       end
 
-      # Update a route.
-      # @param id [String] Route ID
-      # @param name [String, nil] New route name
-      # @param settings [Hash, nil] Route settings (track_opens, track_clicks, disable_hosted_unsubscribe)
-      # @param inbound_settings [Hash, nil] Inbound settings (inbound_domain, spam_threshold, etc.)
-      # @return [Hash] Updated route data
-      def update(id, name: nil, settings: nil, inbound_settings: nil)
-        data = {}
-        data[:name] = name if name
-        data[:settings] = settings if settings
-        data[:inbound_settings] = inbound_settings if inbound_settings
-        @http_client.put(path: "/routes/#{id}", data: data)
+      # Returns a route.
+      #
+      # @param query [Hash] see {Types::GetRouteQuery}
+      # @return [Types::RouteData]
+      def retrieve(route_id, timeout: nil, **query)
+        request("GET /routes/{routeId}", "routes.retrieve", path: { "routeId" => route_id }, query:, timeout:)
       end
 
-      # Delete a route.
-      # @param id [String] Route ID
-      # @return [Hash] Confirmation message
-      def delete(id)
-        @http_client.delete(path: "/routes/#{id}")
+      # Updates a route.
+      #
+      # @param params [Hash] see {Types::UpdateRouteData}
+      # @return [Types::RouteMutationResponse]
+      def update(route_id, timeout: nil, **params)
+        request("PUT /routes/{routeId}", "routes.update", path: { "routeId" => route_id }, body: params, timeout:)
       end
 
-      # Verify inbound domain for a route.
-      # @param id [String] Route ID
-      # @return [Hash] Verification result
-      def verify_inbound_domain(id)
-        @http_client.post(path: "/routes/#{id}/verify-inbound-domain")
+      # Deletes a route.
+      #
+      # @return [Types::MessageResponse]
+      def delete(route_id, timeout: nil)
+        request("DELETE /routes/{routeId}", "routes.delete", path: { "routeId" => route_id }, timeout:)
+      end
+
+      # Checks the DNS records of the inbound domain of a route.
+      #
+      # @return [Types::InboundDomainVerificationResponse]
+      def verify_inbound_domain(route_id, timeout: nil)
+        request("POST /routes/{routeId}/verify-inbound-domain", "routes.verify_inbound_domain",
+                path: { "routeId" => route_id }, timeout:)
       end
     end
   end

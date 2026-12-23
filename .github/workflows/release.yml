@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and Publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      # RubyGems writes a pre-release as 1.2.3.rc1, without a dash.
+      - name: Get version from tag
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9A-Za-z]+)*$ ]]; then
+            echo "Release tag must look like v1.2.3, 1.2.3 or v1.2.3.rc1, got '${RELEASE_TAG}'"
+            exit 1
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Without a dependency cache, so that nothing from another run ends up in a release.
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.4'
+
+      - name: Set the version from the tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sed -i "s/^  VERSION = .*/  VERSION = \"${VERSION}\"/" lib/lettermint/version.rb
+          grep -qx "  VERSION = \"${VERSION}\"" lib/lettermint/version.rb
+
+      - name: Run tests
+        run: |
+          bundle install
+          bundle exec rspec
+
+      - name: Build the gem
+        run: gem build --strict
+
+      - name: Check the built version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: test -f "lettermint-${VERSION}.gem"
+
+      # Trusted publishing: RubyGems.org exchanges the OIDC token of this workflow for a short-lived key.
+      - name: Configure RubyGems credentials
+        uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+
+      - name: Publish to RubyGems
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gem push "lettermint-${VERSION}.gem"
