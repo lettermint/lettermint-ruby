@@ -1,135 +1,92 @@
 # frozen_string_literal: true
 
+require_relative "attachment"
+require_relative "errors"
+require_relative "wire"
+
 module Lettermint
-  class EmailMessage # rubocop:disable Metrics/ClassLength
-    def initialize(http_client:)
-      @http_client = http_client
-      reset
+  # Checks an email and converts it to the API's format.
+  #
+  # @api private
+  module EmailMessage
+    RECIPIENTS = %w[to cc bcc reply_to].freeze
+    TAG_NAME = /\A[A-Za-z0-9_-]{1,32}\z/
+    TAG_VALUE = /\A[A-Za-z0-9_-]{1,64}\z/
+    MAX_TAGS = 20
+    private_constant :RECIPIENTS, :TAG_NAME, :TAG_VALUE, :MAX_TAGS
+
+    module_function
+
+    # A new Hash with String keys. Fields that are `nil` are left out, and a single recipient
+    # becomes a list. `prefix` is the position in a batch, such as `messages[2]`.
+    def build(message, prefix = nil)
+      field = prefix || "message"
+      raise ClientValidationError.new("An email must be a Hash or a builder.", field:) unless message.is_a?(Hash)
+
+      wire = message.transform_keys(&:to_s).compact
+      RECIPIENTS.each { |name| wire[name] = [wire[name]] if wire[name].is_a?(String) }
+      attachments = wire.delete("attachments")
+      wire = wire.to_h { |name, value| [name, Wire.plain(value, at(prefix, name))] }
+      check_tags(wire["tags"], wire["tag"], at(prefix, "tags"))
+      wire["attachments"] = build_attachments(attachments, at(prefix, "attachments")) unless attachments.nil?
+      wire
     end
 
-    def from(email)
-      @payload[:from] = email
-      self
+    def at(prefix, name)
+      prefix ? "#{prefix}.#{name}" : name
     end
-    alias from_addr from
+    private_class_method :at
 
-    def to(*emails)
-      @payload[:to] = emails.flatten
-      self
+    def build_attachments(attachments, field)
+      fail_with(field, "Attachments must be an Array.") unless attachments.is_a?(Array)
+      attachments.each_with_index.map do |attachment, index|
+        position = "#{field}[#{index}]"
+        unless attachment.is_a?(Attachment) || attachment.is_a?(Hash)
+          fail_with(position, "An attachment must be a Lettermint::Attachment or a Hash.")
+        end
+        wire = Wire.plain(attachment.to_h, position).compact
+        problem = Attachment.problem(wire["filename"], wire["content"])
+        fail_with(position, problem) if problem
+        wire
+      end
     end
+    private_class_method :build_attachments
 
-    def subject(str)
-      @payload[:subject] = str
-      self
+    def check_tags(tags, legacy_tag, field)
+      return if tags.nil?
+
+      fail_with(field, "Message tags must be an Array of { name:, value: } hashes.") unless tags.is_a?(Array)
+      check_tag_count(tags.length, legacy_tag, field)
+      tags.each { |tag| check_tag(tag, field) }
+      fail_with(field, "Message tag names must be unique (case-sensitive).") if tags.uniq { |tag| tag["name"] } != tags
     end
+    private_class_method :check_tags
 
-    def html(str)
-      @payload[:html] = str if str
-      self
+    def check_tag_count(count, legacy_tag, field)
+      if legacy_tag.to_s.empty?
+        fail_with(field, "No more than #{MAX_TAGS} message tags are permitted.") if count > MAX_TAGS
+      elsif count > MAX_TAGS - 1
+        fail_with(field, "A legacy tag and no more than #{MAX_TAGS - 1} message tags are permitted.")
+      end
     end
+    private_class_method :check_tag_count
 
-    def text(str)
-      @payload[:text] = str if str
-      self
+    def check_tag(tag, field)
+      name, value = tag.values_at("name", "value") if tag.is_a?(Hash)
+      unless name.is_a?(String) && value.is_a?(String)
+        fail_with(field, "Message tags must be { name:, value: } hashes with String values.")
+      end
+      fail_with(field, "Message tag names must match ^[A-Za-z0-9_-]{1,32}$.") unless TAG_NAME.match?(name)
+      if name.downcase.start_with?("__lettermint")
+        fail_with(field, "Message tag names must not start with __lettermint.")
+      end
+      fail_with(field, "Message tag values must match ^[A-Za-z0-9_-]{1,64}$.") unless TAG_VALUE.match?(value)
     end
+    private_class_method :check_tag
 
-    def cc(*emails)
-      @payload[:cc] = emails.flatten
-      self
+    def fail_with(field, message)
+      raise ClientValidationError.new(message, field:)
     end
-
-    def bcc(*emails)
-      @payload[:bcc] = emails.flatten
-      self
-    end
-
-    def reply_to(*emails)
-      @payload[:reply_to] = emails.flatten
-      self
-    end
-
-    def route(str)
-      @payload[:route] = str
-      self
-    end
-
-    def tag(str)
-      @payload[:tag] = str
-      self
-    end
-
-    def headers(hash)
-      @payload[:headers] = hash
-      self
-    end
-
-    def metadata(hash)
-      @payload[:metadata] = hash
-      self
-    end
-
-    def attach(filename_or_attachment, content = nil, content_id: nil)
-      attachment = case filename_or_attachment
-                   when EmailAttachment
-                     filename_or_attachment.to_h
-                   else
-                     h = { filename: filename_or_attachment, content: content }
-                     h[:content_id] = content_id if content_id
-                     h
-                   end
-      @payload[:attachments] ||= []
-      @payload[:attachments] << attachment
-      self
-    end
-
-    def idempotency_key(key)
-      @idempotency_key = key
-      self
-    end
-
-    def deliver
-      validate_required_fields
-
-      request_headers = {}
-      request_headers['Idempotency-Key'] = @idempotency_key if @idempotency_key
-
-      result = @http_client.post(
-        path: '/send',
-        data: @payload,
-        headers: request_headers.empty? ? nil : request_headers
-      )
-      SendEmailResponse.from_hash(result)
-    ensure
-      reset
-    end
-    alias deliver! deliver
-
-    private
-
-    def validate_required_fields
-      missing = %i[from subject].select { |f| blank?(f) }
-      missing << :to unless valid_recipients?
-      missing << :body unless body?
-      return if missing.empty?
-
-      raise ArgumentError, "Missing required field(s): #{missing.join(', ')}"
-    end
-
-    def blank?(field)
-      @payload[field].nil? || @payload[field].to_s.strip.empty?
-    end
-
-    def valid_recipients?
-      @payload[:to]&.any? { |e| e.is_a?(String) && !e.strip.empty? }
-    end
-
-    def body?
-      !blank?(:html) || !blank?(:text)
-    end
-
-    def reset
-      @payload = {}
-      @idempotency_key = nil
-    end
+    private_class_method :fail_with
   end
 end

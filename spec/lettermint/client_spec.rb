@@ -1,211 +1,151 @@
 # frozen_string_literal: true
 
-require 'spec_helper'
+require "yaml"
 
 RSpec.describe Lettermint::Client do
-  let(:api_token) { 'test_token' }
-
-  describe '#initialize' do
-    it 'creates a client with required api_token' do
-      client = described_class.new(api_token: api_token)
-      expect(client.configuration.base_url).to eq(Lettermint::Configuration::DEFAULT_BASE_URL)
-      expect(client.configuration.timeout).to eq(Lettermint::Configuration::DEFAULT_TIMEOUT)
+  describe "tokens" do
+    it "detects a team token and a sending token" do
+      expect(described_class.new("lm_team_abc123").inspect).to include("sending_token=nil team_token=[redacted]")
+      expect(described_class.new("lm_abc123").inspect).to include("sending_token=[redacted] team_token=nil")
     end
 
-    it 'raises ArgumentError when api_token is nil' do
-      expect { described_class.new(api_token: nil) }.to raise_error(ArgumentError, /API token cannot be empty/)
-    end
-
-    it 'raises ArgumentError when api_token is empty string' do
-      expect { described_class.new(api_token: '') }.to raise_error(ArgumentError, /API token cannot be empty/)
-    end
-
-    it 'accepts custom base_url and timeout' do
-      client = described_class.new(api_token: api_token, base_url: 'https://custom.co/v2', timeout: 60)
-      expect(client.configuration.base_url).to eq('https://custom.co/v2')
-      expect(client.configuration.timeout).to eq(60)
-    end
-
-    it 'accepts a configuration block' do
-      client = described_class.new(api_token: api_token) do |c|
-        c.timeout = 90
+    it "rejects an unknown token format without showing the token" do
+      ["secret-value", "lm_", "lm_a b", "LM_abc", "lm_abc\n", 5].each do |token|
+        error = error_of { described_class.new(token) }
+        expect(error).to be_a(Lettermint::ConfigError)
+        expect(error.message).to eq("Unrecognised token format; pass sending_token: or team_token: instead.")
       end
-      expect(client.configuration.timeout).to eq(90)
     end
 
-    it 'falls back to Lettermint.configuration for defaults' do
-      Lettermint.configure do |c|
-        c.base_url = 'https://global.example.com/v1'
-        c.timeout = 45
+    it "needs a token" do
+      expect { described_class.new }.to raise_error(Lettermint::ConfigError, "Pass sending_token, team_token or both.")
+      expect { described_class.new("lm_a", team_token: "x") }.to raise_error(Lettermint::ConfigError, /not both/)
+      expect { described_class.new(team_token: "") }.to raise_error(Lettermint::ConfigError, /non-empty string/)
+    end
+
+    it "rejects a token that is not a valid header value" do
+      ["lm_a\r\nX: y", "lm a", "lm_é", "lm_\xFF"].each do |token|
+        error = error_of { described_class.new(sending_token: token) }
+        expect(error.message).to eq(
+          "sending_token contains whitespace or characters that are not allowed in an HTTP header."
+        )
       end
-
-      client = described_class.new(api_token: api_token)
-      expect(client.configuration.base_url).to eq('https://global.example.com/v1')
-      expect(client.configuration.timeout).to eq(45)
-    ensure
-      Lettermint.reset_configuration!
     end
 
-    it 'prefers explicit kwargs over global configuration' do
-      Lettermint.configure do |c|
-        c.base_url = 'https://global.example.com/v1'
-        c.timeout = 45
-      end
-
-      client = described_class.new(api_token: api_token, base_url: 'https://override.co/v1', timeout: 10)
-      expect(client.configuration.base_url).to eq('https://override.co/v1')
-      expect(client.configuration.timeout).to eq(10)
-    ensure
-      Lettermint.reset_configuration!
-    end
-  end
-
-  describe '#email' do
-    it 'returns an EmailMessage instance' do
-      client = described_class.new(api_token: api_token)
-      expect(client.email).to be_a(Lettermint::EmailMessage)
+    it "never uses the token of the other kind" do
+      sending = described_class.new(sending_token: ApiHelpers::SENDING)
+      team = described_class.new(team_token: ApiHelpers::TEAM)
+      expect { sending.domains.list }.to raise_error(
+        Lettermint::ConfigError, "domains.list needs team_token; pass Lettermint::Client.new(team_token: ...)."
+      )
+      expect do
+        team.emails.deliver(from: "a@b.co")
+      end.to raise_error(Lettermint::ConfigError, /emails.deliver needs sending/)
+      expect { team.emails.ping }.to raise_error(Lettermint::ConfigError, /emails.ping needs sending_token/)
+      expect { team.emails.compose }.to raise_error(Lettermint::ConfigError, /emails.compose needs sending_token/)
     end
 
-    it 'returns a new instance each call' do
-      client = described_class.new(api_token: api_token)
-      msg_a = client.email
-      msg_b = client.email
-      expect(msg_a).not_to equal(msg_b)
+    it "sends each token in its own header" do
+      stub_api(:post, "/send", { message_id: "1", status: "pending" })
+      stub_api(:get, "/domains", { data: [] })
+      client.emails.deliver(from: "a@b.co", to: "c@d.co", subject: "Hi")
+      client.domains.list
+      expect(WebMock).to(have_requested(:post, "#{ApiHelpers::API}/send").with do |request|
+        request.headers["X-Lettermint-Token"] == ApiHelpers::SENDING && !request.headers.key?("Authorization")
+      end)
+      expect(WebMock).to(have_requested(:get, "#{ApiHelpers::API}/domains").with do |request|
+        request.headers["Authorization"] == "Bearer #{ApiHelpers::TEAM}" && !request.headers.key?("X-Lettermint-Token")
+      end)
+    end
+
+    it "uses the team token for operations that accept both, and else the sending token" do
+      stub_api(:get, "/ping", "pong\n")
+      expect(client.ping).to eq("pong")
+      expect(WebMock).to have_requested(:get, "#{ApiHelpers::API}/ping").with(headers: { "Authorization" => /Bearer/ })
+      expect(described_class.new(sending_token: ApiHelpers::SENDING).ping).to eq("pong")
+      expect(client.emails.ping).to eq("pong")
+      expect(WebMock).to have_requested(:get, "#{ApiHelpers::API}/ping")
+        .with(headers: { "X-Lettermint-Token" => ApiHelpers::SENDING }).twice
     end
   end
 
-  describe 'HTTP method delegation' do
-    let(:base_url) { Lettermint::Configuration::DEFAULT_BASE_URL }
-    let(:client) { described_class.new(api_token: api_token) }
-
-    describe '#get' do
-      it 'sends GET request and returns parsed response' do
-        stub_request(:get, "#{base_url}/domains")
-          .to_return(status: 200, body: '{"domains":[]}',
-                     headers: { 'Content-Type' => 'application/json' })
-
-        result = client.get('/domains')
-        expect(result).to eq({ 'domains' => [] })
+  describe "options" do
+    it "rejects an invalid base_url" do
+      ["", "api.lettermint.co", "ftp://a.co", "https://", 5, "https://a b.co"].each do |url|
+        expect { described_class.new("lm_a", base_url: url) }.to raise_error(Lettermint::ConfigError, /absolute http/)
       end
-
-      it 'works without params' do
-        stub_request(:get, "#{base_url}/ping")
-          .to_return(status: 200, body: '{"ok":true}',
-                     headers: { 'Content-Type' => 'application/json' })
-
-        result = client.get('/ping')
-        expect(result).to eq({ 'ok' => true })
-      end
-
-      it 'passes query params' do
-        stub_request(:get, "#{base_url}/messages?status=delivered")
-          .to_return(status: 200, body: '{"messages":[]}',
-                     headers: { 'Content-Type' => 'application/json' })
-
-        result = client.get('/messages', params: { status: 'delivered' })
-        expect(result).to eq({ 'messages' => [] })
-      end
-
-      it 'passes custom headers' do
-        stub = stub_request(:get, "#{base_url}/data")
-               .with(headers: { 'X-Request-Id' => 'req-123' })
-               .to_return(status: 200, body: '{}',
-                          headers: { 'Content-Type' => 'application/json' })
-
-        client.get('/data', headers: { 'X-Request-Id' => 'req-123' })
-        expect(stub).to have_been_requested
+      ["https://u:p@a.co", "https://a.co?x=1", "https://a.co#x"].each do |url|
+        expect do
+          described_class.new("lm_a", base_url: url)
+        end.to raise_error(Lettermint::ConfigError, /must not contain/)
       end
     end
 
-    describe '#post' do
-      it 'sends POST request with JSON body and returns parsed response' do
-        stub_request(:post, "#{base_url}/domains")
-          .with(body: { domain: 'example.com' })
-          .to_return(status: 201, body: '{"id":"dom_123"}',
-                     headers: { 'Content-Type' => 'application/json' })
-
-        result = client.post('/domains', data: { domain: 'example.com' })
-        expect(result).to eq({ 'id' => 'dom_123' })
-      end
-
-      it 'works with empty data hash' do
-        stub_request(:post, "#{base_url}/trigger")
-          .with(body: {})
-          .to_return(status: 200, body: '{"triggered":true}',
-                     headers: { 'Content-Type' => 'application/json' })
-
-        result = client.post('/trigger', data: {})
-        expect(result).to eq({ 'triggered' => true })
-      end
+    it "accepts a base_url with a trailing slash" do
+      stub = stub_request(:get, "https://proxy.example/lm/v1/ping").to_return(body: "pong")
+      described_class.new("lm_a", base_url: "https://proxy.example/lm/v1/").ping
+      expect(stub).to have_been_requested
     end
 
-    describe '#put' do
-      it 'sends PUT request with JSON body' do
-        stub_request(:put, "#{base_url}/domains/123")
-          .with(body: { verified: true })
-          .to_return(status: 200, body: '{"id":"123","verified":true}',
-                     headers: { 'Content-Type' => 'application/json' })
-
-        result = client.put('/domains/123', data: { verified: true })
-        expect(result).to eq({ 'id' => '123', 'verified' => true })
+    it "rejects an invalid timeout, also for one call" do
+      [0, -1, "5", nil, Float::NAN, Float::INFINITY].each do |timeout|
+        expect { described_class.new("lm_a", timeout:) }.to raise_error(Lettermint::ConfigError, /timeout must be/)
       end
+      expect { client.ping(timeout: 0) }.to raise_error(Lettermint::ConfigError, /timeout must be/)
     end
 
-    describe '#delete' do
-      it 'sends DELETE request' do
-        stub_request(:delete, "#{base_url}/domains/123")
-          .to_return(status: 200, body: '{"deleted":true}',
-                     headers: { 'Content-Type' => 'application/json' })
-
-        result = client.delete('/domains/123')
-        expect(result).to eq({ 'deleted' => true })
-      end
-
-      it 'handles 204 No Content' do
-        stub_request(:delete, "#{base_url}/sessions/current")
-          .to_return(status: 204, body: '')
-
-        result = client.delete('/sessions/current')
-        expect(result).to eq('')
-      end
+    it "accepts an ActiveSupport duration as timeout" do
+      duration = Class.new { define_method(:in_seconds) { 10 } && define_method(:to_f) { 10.0 } }.new
+      expect(described_class.new("lm_a", timeout: duration).inspect).to include("timeout=10.0")
     end
 
-    describe 'path normalization' do
-      it 'handles path without leading slash' do
-        stub = stub_request(:get, "#{base_url}/users")
-               .to_return(status: 200, body: '[]',
-                          headers: { 'Content-Type' => 'application/json' })
-
-        client.get('users')
-        expect(stub).to have_been_requested
+    it "rejects an invalid proxy" do
+      ["proxy.example", "socks5://a.co", true].each do |proxy|
+        expect { described_class.new("lm_a", proxy:) }.to raise_error(Lettermint::ConfigError, /proxy must be/)
       end
     end
+  end
 
-    describe 'error propagation' do
-      it 'raises ValidationError from underlying HttpClient' do
-        stub_request(:post, "#{base_url}/invalid")
-          .to_return(status: 422, body: '{"message":"Bad data","error":"validation_error"}',
-                     headers: { 'Content-Type' => 'application/json' })
+  it "does not show credentials when it is printed or dumped" do
+    client = described_class.new(sending_token: "lm_topsecret", team_token: "lm_team_topsecret",
+                                 proxy: "http://user:topsecret@proxy.example:8080")
+    objects = [client, client.emails, client.domains, client.team.members, client.emails.compose,
+               client.instance_variable_get(:@transport), client.instance_variable_get(:@transport).config,
+               client.instance_variable_get(:@transport).instance_variable_get(:@pool)]
+    objects.each do |object|
+      ivars = object.instance_variables.map { |name| object.instance_variable_get(name).inspect }
+      expect([object.inspect, object.to_s, ivars, JSON.generate(object)].join).not_to include("topsecret")
+      expect { Marshal.dump(object) }.to raise_error(TypeError)
+    end
+    expect(YAML.dump(client.instance_variable_get(:@transport).config)).not_to include("topsecret")
+  end
 
-        expect { client.post('/invalid', data: {}) }
-          .to raise_error(Lettermint::ValidationError)
-      end
+  it "raises after it was closed" do
+    client.close
+    expect { client.ping }.to raise_error(Lettermint::ConfigError, "ping: the client is closed.")
+  end
 
-      it 'raises AuthenticationError on 401' do
-        stub_request(:get, "#{base_url}/protected")
-          .to_return(status: 401, body: '{"message":"Unauthorized"}',
-                     headers: { 'Content-Type' => 'application/json' })
+  describe "#analytics" do
+    let(:query) { { metrics: ["delivered"], include: ["breakdown"], group_by: ["tag"] } }
 
-        expect { client.get('/protected') }
-          .to raise_error(Lettermint::AuthenticationError)
-      end
+    it "posts the query" do
+      stub = stub_api(:post, "/analytics", { data: { summary: nil }, meta: {}, pagination: nil }).with(body: query)
+      expect(client.analytics(**query)).to be_a(Lettermint::Types::AnalyticsResponse)
+      expect(stub).to have_been_requested
+    end
 
-      it 'raises TimeoutError on timeout' do
-        stub_request(:get, "#{base_url}/slow").to_raise(Faraday::TimeoutError)
+    it "follows the cursor" do
+      page = ->(cursor) { { body: JSON.generate(data: {}, pagination: { next_cursor: cursor }) } }
+      stub_request(:post, "#{ApiHelpers::API}/analytics").to_return(page.call("a"), page.call("b"), page.call("a"))
+      cursors = client.each_analytics_page(**query).map { |response| response.pagination.next_cursor }
+      expect(cursors).to eq(%w[a b a])
+      expect(WebMock).to have_requested(:post, "#{ApiHelpers::API}/analytics").with(body: query)
+      expect(WebMock).to have_requested(:post, "#{ApiHelpers::API}/analytics").with(body: query.merge(cursor: "b"))
+    end
 
-        expect { client.get('/slow') }
-          .to raise_error(Lettermint::TimeoutError)
-      end
+    it "checks the arguments before the first page" do
+      expect { client.each_analytics_page(timeout: -1) }.to raise_error(Lettermint::ConfigError)
+      expect { client.each_analytics_page(metrics: [Object.new]) }.to raise_error(Lettermint::ClientValidationError)
     end
   end
 end

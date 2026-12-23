@@ -6,46 +6,111 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
-          bundler-cache: true
-      - run: bundle exec rubocop
-
   test:
+    name: Test (Ruby ${{ matrix.ruby-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        ruby-version: ["3.2", "3.3", "3.4"]
+        ruby-version: ['3.2', '3.3', '3.4', '4.0']
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby ${{ matrix.ruby-version }}
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: ${{ matrix.ruby-version }}
           bundler-cache: true
-      - run: bundle exec rspec
+
+      - name: Run tests
+        run: bundle exec rspec
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+
+      - name: Run linting
+        run: bundle exec rubocop
+
+      - name: Validate the signatures
+        run: bundle exec rake rbs
+
+      - name: Check the generated code
+        run: ruby scripts/generate.rb --check
+
+      - name: Check the documentation
+        run: bundle exec yard stats --fail-on-warning
 
   build:
+    name: Build
     runs-on: ubuntu-latest
-    needs: [lint, test]
+    needs: [test, lint]
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
+      - name: Checkout code
+        uses: actions/checkout@v7
         with:
-          ruby-version: "3.4"
-          bundler-cache: true
-      - run: gem build lettermint.gemspec
-      - uses: actions/upload-artifact@v4
+          persist-credentials: false
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
-          name: gem
-          path: "*.gem"
+          ruby-version: '3.4'
+
+      - name: Build the gem
+        run: gem build --strict --output lettermint.gem
+
+      - name: Install the gem and use it
+        run: |
+          gem install --local lettermint.gem
+          cd /tmp && ruby -w - <<'RUBY'
+          require "lettermint"
+          root = Gem.loaded_specs.fetch("lettermint").full_gem_path
+          %w[UPGRADE.md README.md LICENSE sig/lettermint.rbs].each { |file| File.file?(File.join(root, file)) or abort("#{file} is not in the gem") }
+          puts "lettermint #{Lettermint::VERSION} #{Lettermint::Client.new("lm_smoke").inspect}"
+          RUBY
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-artifacts
+          path: lettermint.gem
+          retention-days: 7
+
+  # The one check branch protection requires. It fails when a job above failed or
+  # was cancelled; skipped jobs count as passed.
+  ci:
+    name: ci
+    if: ${{ always() }}
+    needs: [test, lint, build]
+    runs-on: ubuntu-slim
+    steps:
+      - name: Fail when a job failed or was cancelled
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1
