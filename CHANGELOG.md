@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.1.0](https://github.com/lettermint/lettermint-ruby/compare/v1.0.0...v1.1.0) - 2026-12-24
+
+### What's Changed
+
+* chore(deps): bump the dev-dependencies group with 2 updates by @dependabot\[bot\] in https://github.com/lettermint/lettermint-ruby/pull/18
+* chore(deps): bump actions/create-github-app-token from 3.4.0 to 3.5.0 by @dependabot\[bot\] in https://github.com/lettermint/lettermint-ruby/pull/17
+* feat: Action Mailer delivery method for Rails by @bjarn in https://github.com/lettermint/lettermint-ruby/pull/19
+
+### New Contributors
+
+* @dependabot\[bot\] made their first contribution in https://github.com/lettermint/lettermint-ruby/pull/18
+
+**Full Changelog**: https://github.com/lettermint/lettermint-ruby/compare/v1.0.0...v1.1.0
+
 ## [v1.0.0](https://github.com/lettermint/lettermint-ruby/compare/v0.2.1...v1.0.0) - 2026-12-23
 
 Lettermint now maintains the `lettermint` gem. Thank you [@delano](https://github.com/delano) of [Onetime Secret](https://onetimesecret.com), who created it and wrote every version up to 0.2.
