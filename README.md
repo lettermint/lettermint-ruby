@@ -243,6 +243,54 @@ An attachment can also be a Hash in the API's format (`filename`, `content`, `co
 
 `lettermint.blocked_file_types` lists the extensions and MIME types the API rejects.
 
+## Rails and Action Mailer
+
+In a Rails app, the gem adds the `:lettermint` delivery method, so your mailers send through the API:
+
+```ruby
+# config/environments/production.rb
+config.action_mailer.delivery_method = :lettermint
+config.action_mailer.lettermint_settings = { sending_token: ENV["LETTERMINT_PROJECT_TOKEN"] }
+```
+
+`lettermint_settings` also takes the `timeout:`, `proxy:` and `base_url:` [options](#options) of the client. Mailers keep working as they are: HTML and text bodies, CC, BCC, Reply-To, custom headers, attachments and inline images. Set the Lettermint fields of an email with `lettermint:`:
+
+```ruby
+class OrderMailer < ApplicationMailer
+  def shipped(order)
+    mail(
+      to: order.email,
+      subject: "Your order has shipped",
+      lettermint: {
+        tags: [{ name: "type", value: "order-shipped" }],
+        metadata: { order_id: order.id.to_s },
+        idempotency_key: "order-#{order.id}-shipped"
+      }
+    )
+  end
+end
+```
+
+It takes `route`, `tag`, `tags`, `metadata`, `settings`, `scheduled_at`, `sandbox_result` and `idempotency_key`, with the same values as `emails.deliver`. `default lettermint: { route: "broadcast" }` sets the fields for a whole mailer; a `lettermint:` in `mail` replaces that hash. With another delivery method, such as `:smtp`, it would be sent as an ordinary header.
+
+The [headers of the SMTP relay](https://lettermint.co/docs/guides/send-email-with-smtp#custom-headers), such as `X-LM-Tag`, `X-LM-Metadata-*` and `Idempotency-Key`, work too, so you can switch from SMTP without changing your mailers. `lettermint:` wins over a header.
+
+After delivery, `message_id` of the sent mail is the ID of the Lettermint message, the same ID as in webhooks. An email with `X-LM-Preserve-Message-ID` keeps its own Message-ID.
+
+```ruby
+message = OrderMailer.shipped(order).deliver_now
+message.message_id
+```
+
+A failed delivery raises one of the [errors](#errors) below. If a job that runs `deliver_later` may retry, set an `idempotency_key`, so that a retry does not send the email twice.
+
+Without Rails, register the delivery method yourself:
+
+```ruby
+ActionMailer::Base.add_delivery_method :lettermint, Lettermint::DeliveryMethod
+Mail.defaults { delivery_method Lettermint::DeliveryMethod, sending_token: ENV["LETTERMINT_PROJECT_TOKEN"] } # the mail gem
+```
+
 ## Team API
 
 With a team token, the client manages domains, messages, projects, routes, statistics, suppressions, the team and webhooks. IDs are positional arguments; the fields of a request and its query parameters are keyword arguments:
@@ -567,6 +615,7 @@ The gem ships RBS signatures in `sig/` for Steep and for editors that read RBS.
 
 - Ruby 3.2, 3.3, 3.4 or 4.0 (tested in CI).
 - No runtime dependencies; the SDK uses `Net::HTTP`.
+- Rails is optional. The delivery method is tested with Rails 7.2, 8.0 and 8.1.
 
 ## Development
 
