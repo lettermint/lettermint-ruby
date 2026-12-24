@@ -82,6 +82,14 @@ module Lettermint
     def inspect: () -> String
   end
 
+  class DeliveryMethod
+    attr_reader settings: Hash[Symbol, untyped]
+
+    def initialize: (?Hash[untyped, untyped] settings) -> void
+    def deliver!: (untyped mail) -> Types::SendMailResponse
+    def inspect: () -> String
+  end
+
   class Webhook
     DEFAULT_TOLERANCE: Integer
     SIGNATURE_HEADER: String

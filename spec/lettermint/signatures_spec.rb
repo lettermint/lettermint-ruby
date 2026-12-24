@@ -10,7 +10,7 @@ RSpec.describe "The signatures in sig/" do
   # Public in Ruby only because other parts of the SDK or ActiveSupport call it.
   internal = %i[as_json]
   private_api = [Lettermint::Secret, Lettermint::Config, Lettermint::ConnectionPool, Lettermint::Transport,
-                 Lettermint::Operation]
+                 Lettermint::Operation, Lettermint::MailMessage]
   kinds = { req: :required_positionals, opt: :optional_positionals, key: :optional_keywords }
 
   [Lettermint, Lettermint::Resources, Lettermint::Types].each do |scope|
