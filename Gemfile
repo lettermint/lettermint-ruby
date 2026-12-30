@@ -13,5 +13,5 @@ gem "rake", "~> 13.0"
 gem "rbs", "~> 4.1", platforms: :mri
 gem "rspec", "~> 3.13"
 gem "rubocop", "~> 1.90"
-gem "webmock", "~> 5.1"
+gem "webmock", "~> 6.0"
 gem "yard", "~> 0.9"
